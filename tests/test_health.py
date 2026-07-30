@@ -1,6 +1,5 @@
 import pytest
 from httpx import AsyncClient, ASGITransport
-from unittest.mock import AsyncMock, MagicMock, patch
 
 from app.main import app
 
@@ -28,6 +27,7 @@ async def test_health_endpoint():
 # ── Task model validation ─────────────────────────────────────────────────────
 def test_task_status_values():
     from app.models import TaskStatus
+
     assert TaskStatus.todo == "todo"
     assert TaskStatus.in_progress == "in_progress"
     assert TaskStatus.done == "done"
@@ -35,6 +35,7 @@ def test_task_status_values():
 
 def test_task_create_validation():
     from app.models import TaskCreate
+
     task = TaskCreate(title="Buy groceries", description="Milk, eggs", status="todo")
     assert task.title == "Buy groceries"
     assert task.status.value == "todo"
@@ -43,5 +44,6 @@ def test_task_create_validation():
 def test_task_create_title_required():
     from app.models import TaskCreate
     from pydantic import ValidationError
+
     with pytest.raises(ValidationError):
         TaskCreate(title="")  # min_length=1
