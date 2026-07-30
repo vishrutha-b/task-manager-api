@@ -1,44 +1,33 @@
 """
 conftest.py — pytest shared fixtures
 
-IMPORTANT: The FastAPI app uses a lifespan that connects to MongoDB on startup.
-In CI there is no real MongoDB, so we mock the entire database layer here.
-This file is automatically loaded by pytest before any test runs.
+Now that CI uses a real MongoDB service container, we don't need to mock
+the database. Tests connect to the real MongoDB just like locally with Compass.
+
+The MONGODB_URL env var is set to mongodb://localhost:27017 in both:
+  - Local dev:  your MongoDB Compass connection
+  - CI:         the GitHub Actions mongo:7.0 service container
 """
 
+import asyncio
 import pytest
-from unittest.mock import AsyncMock, MagicMock, patch
+from app.database import connect_db, close_db
 
 
-@pytest.fixture(autouse=True)
-def mock_mongodb(monkeypatch):
+@pytest.fixture(scope="session")
+def event_loop():
+    """Create a session-scoped event loop for all async tests."""
+    loop = asyncio.get_event_loop_policy().new_event_loop()
+    yield loop
+    loop.close()
+
+
+@pytest.fixture(scope="session", autouse=True)
+async def setup_db():
     """
-    Auto-applied to every test.
-    Replaces connect_db and close_db with no-ops so the app lifespan
-    does not try to reach a real MongoDB instance during tests.
-    Also stubs get_tasks_collection() so router tests don't need a real DB.
+    Connect to real MongoDB once for the entire test session.
+    Works both locally (Compass) and in CI (service container).
     """
-    # Mock the DB connection functions
-    monkeypatch.setattr("app.database.connect_db", AsyncMock())
-    monkeypatch.setattr("app.database.close_db", AsyncMock())
-
-    # Stub the collection returned by get_tasks_collection
-    mock_collection = MagicMock()
-    mock_collection.create_index = AsyncMock()
-    mock_collection.find_one = AsyncMock(return_value=None)
-    mock_collection.insert_one = AsyncMock()
-    mock_collection.find = MagicMock(return_value=MagicMock(
-        skip=MagicMock(return_value=MagicMock(
-            limit=MagicMock(return_value=MagicMock(
-                sort=MagicMock(return_value=MagicMock(
-                    to_list=AsyncMock(return_value=[])
-                ))
-            ))
-        ))
-    ))
-    mock_collection.update_one = AsyncMock()
-    mock_collection.delete_one = AsyncMock()
-
-    monkeypatch.setattr("app.database.get_tasks_collection", lambda: mock_collection)
-
-    yield mock_collection
+    await connect_db()
+    yield
+    await close_db()

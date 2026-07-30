@@ -142,18 +142,33 @@ jobs:
           path: safety-report.json
 
 # ─────────────────────────────────────────────────────────────────────────────
-# 4. TESTS — pytest + coverage
+# 4. TESTS — pytest + coverage (with REAL MongoDB service container)
+#    GitHub Actions spins up a real MongoDB 7.0 container automatically.
+#    Same as using MongoDB Compass locally — no mocking, no Atlas needed.
 # ─────────────────────────────────────────────────────────────────────────────
   test:
-    name: 🧪 Tests (pytest)
+    name: 🧪 Tests (pytest + real MongoDB)
     runs-on: ubuntu-latest
     needs: [code-quality, security-scan]
 
-    # Inject secrets as env vars so app/config.py can read them
+    # ── Real MongoDB service container ───────────────────────────────────────
+    services:
+      mongodb:
+        image: mongo:7.0          # same version as your docker-compose.yml
+        ports:
+          - 27017:27017           # expose on localhost:27017 inside the runner
+        options: >-
+          --health-cmd "mongosh --eval \"db.adminCommand('ping').ok\" --quiet"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+          --health-start-period 10s
+
+    # ── Env vars — point at the service container, not GitHub Secrets ────────
     env:
-      MONGODB_URL: ${{ secrets.MONGODB_URL }}
-      DATABASE_NAME: ${{ secrets.DATABASE_NAME }}
-      SECRET_KEY: ${{ secrets.SECRET_KEY }}
+      MONGODB_URL: mongodb://localhost:27017   # the service container above
+      DATABASE_NAME: ${{ secrets.DATABASE_NAME || 'taskdb' }}
+      SECRET_KEY: ${{ secrets.SECRET_KEY || 'ci-test-secret-key-not-used-in-prod' }}
 
     steps:
       - uses: actions/checkout@v4
@@ -166,6 +181,14 @@ jobs:
 
       - name: Install dependencies
         run: pip install -r requirements.txt
+
+      - name: Wait for MongoDB to be ready
+        run: |
+          echo "Waiting for MongoDB service container..."
+          until mongosh --eval "db.adminCommand('ping').ok" --quiet; do
+            sleep 2
+          done
+          echo "✅ MongoDB is ready!"
 
       - name: Run tests with coverage
         run: |
@@ -184,6 +207,7 @@ jobs:
           path: |
             junit.xml
             coverage.xml
+
 
 # ─────────────────────────────────────────────────────────────────────────────
 # 5. DOCKER BUILD & PUSH — GitHub Container Registry (GHCR)
