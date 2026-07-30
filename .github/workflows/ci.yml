@@ -81,7 +81,7 @@ jobs:
           cache: pip
 
       - name: Install linting tools
-        run: pip install black isort flake8
+        run: pip install -r requirements-dev.txt
 
       - name: Check formatting (Black)
         run: black --check --diff .
@@ -180,7 +180,7 @@ jobs:
           cache: pip
 
       - name: Install dependencies
-        run: pip install -r requirements.txt
+        run: pip install -r requirements-dev.txt
 
       - name: Wait for MongoDB to be ready
         run: |
