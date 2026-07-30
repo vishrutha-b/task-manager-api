@@ -295,7 +295,7 @@ jobs:
           fetch-depth: 0          # SonarCloud needs full history for blame
 
       - name: Download coverage report
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: test-results
 
