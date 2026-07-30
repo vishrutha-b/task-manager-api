@@ -1,5 +1,5 @@
 import pytest
-from httpx import AsyncClient, ASGITransport
+from httpx import ASGITransport, AsyncClient
 
 from app.main import app
 
@@ -42,8 +42,9 @@ def test_task_create_validation():
 
 
 def test_task_create_title_required():
-    from app.models import TaskCreate
     from pydantic import ValidationError
+
+    from app.models import TaskCreate
 
     with pytest.raises(ValidationError):
         TaskCreate(title="")  # min_length=1

@@ -10,8 +10,10 @@ The MONGODB_URL env var is set to mongodb://localhost:27017 in both:
 """
 
 import asyncio
+
 import pytest
-from app.database import connect_db, close_db
+
+from app.database import close_db, connect_db
 
 
 @pytest.fixture(scope="session")

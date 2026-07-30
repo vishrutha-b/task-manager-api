@@ -4,7 +4,7 @@ from datetime import datetime
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.database import connect_db, close_db
+from app.database import close_db, connect_db
 from app.routers import tasks
 
 
