@@ -1,0 +1,306 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# Task Manager API — GitHub Actions CI/CD Pipeline
+#
+# Stages (in order):
+#   1. secret-scan     → Gitleaks  (block leaked secrets from ever merging)
+#   2. code-quality    → Black + isort + Flake8
+#   3. security-scan   → Bandit (SAST) + Safety (dep CVEs)
+#   4. test            → pytest + coverage report
+#   5. docker-build    → Build & push to GitHub Container Registry (GHCR)
+#   6. trivy-scan      → Scan the built Docker image for vulnerabilities
+#   7. sonarqube       → SonarCloud code quality gate (optional)
+#
+# GitHub Secrets required (Repo → Settings → Secrets → Actions):
+#   MONGODB_URL            — MongoDB Atlas connection string
+#   DATABASE_NAME          — e.g.  taskdb
+#   SECRET_KEY             — long random JWT signing secret
+#   SONAR_TOKEN            — (optional) SonarCloud token
+#   SONAR_HOST_URL         — (optional) https://sonarcloud.io
+#
+# GITHUB_TOKEN is injected automatically — used for GHCR push.
+# ─────────────────────────────────────────────────────────────────────────────
+
+name: CI/CD Pipeline
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+
+# Cancel in-progress runs on the same branch/PR to save minutes
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# Minimal permissions — least-privilege principle
+permissions:
+  contents: read
+  packages: write        # needed to push to GHCR
+  security-events: write # needed for SARIF uploads (Trivy/CodeQL)
+
+env:
+  PYTHON_VERSION: "3.11"
+  IMAGE_NAME: ghcr.io/${{ github.repository_owner }}/task-manager-api
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1. SECRET SCANNING — Gitleaks
+#    Block if any secrets/keys are found in the diff or full history.
+# ─────────────────────────────────────────────────────────────────────────────
+jobs:
+  secret-scan:
+    name: 🔐 Secret Scan (Gitleaks)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0           # full history so Gitleaks can scan all commits
+
+      - name: Run Gitleaks
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_LICENSE: ${{ secrets.GITLEAKS_LICENSE }}  # only needed for org/enterprise
+          GITLEAKS_CONFIG: .gitleaks.toml  # our custom allowlist for false positives
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 2. CODE QUALITY — Black + isort + Flake8
+# ─────────────────────────────────────────────────────────────────────────────
+  code-quality:
+    name: 🎨 Code Quality (Black / isort / Flake8)
+    runs-on: ubuntu-latest
+    needs: secret-scan
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python ${{ env.PYTHON_VERSION }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+
+      - name: Install linting tools
+        run: pip install black isort flake8
+
+      - name: Check formatting (Black)
+        run: black --check --diff .
+
+      - name: Check import order (isort)
+        run: isort --check-only --diff .
+
+      - name: Lint (Flake8)
+        run: flake8 app/ tests/
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 3. SECURITY SCANNING — Bandit (SAST) + Safety (dependency CVEs)
+# ─────────────────────────────────────────────────────────────────────────────
+  security-scan:
+    name: 🛡️ Security Scan (Bandit / Safety)
+    runs-on: ubuntu-latest
+    needs: secret-scan
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python ${{ env.PYTHON_VERSION }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+
+      - name: Install tools
+        run: pip install bandit safety
+
+      - name: SAST — Bandit (static analysis)
+        run: |
+          bandit -r app/ \
+            -f json \
+            -o bandit-report.json \
+            --severity-level medium \
+            || true   # report but don't fail; adjust to 'exit 1' to enforce
+
+      - name: Upload Bandit report
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bandit-report
+          path: bandit-report.json
+
+      - name: Dependency CVE scan — Safety
+        run: |
+          safety check \
+            --file requirements.txt \
+            --output json \
+            --save-json safety-report.json \
+            || true   # report but don't fail; adjust to enforce
+
+      - name: Upload Safety report
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: safety-report
+          path: safety-report.json
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 4. TESTS — pytest + coverage
+# ─────────────────────────────────────────────────────────────────────────────
+  test:
+    name: 🧪 Tests (pytest)
+    runs-on: ubuntu-latest
+    needs: [code-quality, security-scan]
+
+    # Inject secrets as env vars so app/config.py can read them
+    env:
+      MONGODB_URL: ${{ secrets.MONGODB_URL }}
+      DATABASE_NAME: ${{ secrets.DATABASE_NAME }}
+      SECRET_KEY: ${{ secrets.SECRET_KEY }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python ${{ env.PYTHON_VERSION }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run tests with coverage
+        run: |
+          pytest tests/ \
+            --tb=short \
+            --junitxml=junit.xml \
+            --cov=app \
+            --cov-report=xml:coverage.xml \
+            --cov-report=term-missing
+
+      - name: Upload test results
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-results
+          path: |
+            junit.xml
+            coverage.xml
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 5. DOCKER BUILD & PUSH — GitHub Container Registry (GHCR)
+#    Only runs on push to main or develop (not on PRs)
+# ─────────────────────────────────────────────────────────────────────────────
+  docker-build:
+    name: 🐳 Docker Build & Push (GHCR)
+    runs-on: ubuntu-latest
+    needs: test
+    if: github.event_name == 'push'   # skip on PRs — only push real images
+    outputs:
+      image-tag: ${{ steps.meta.outputs.tags }}
+      image-digest: ${{ steps.build-push.outputs.digest }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract Docker metadata (tags & labels)
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.IMAGE_NAME }}
+          tags: |
+            type=ref,event=branch
+            type=sha,prefix=sha-,format=short
+            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
+
+      - name: Build and push Docker image
+        id: build-push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          provenance: true      # generate SLSA provenance attestation
+          sbom: true            # generate SBOM attestation
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 6. TRIVY IMAGE SCAN — scan the freshly built Docker image
+#    Reports CRITICAL and HIGH CVEs; uploads SARIF to GitHub Security tab.
+# ─────────────────────────────────────────────────────────────────────────────
+  trivy-scan:
+    name: 🔍 Trivy Docker Image Scan
+    runs-on: ubuntu-latest
+    needs: docker-build
+    if: github.event_name == 'push'
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Log in to GHCR (to pull the image just built)
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Run Trivy vulnerability scan
+        uses: aquasecurity/trivy-action@master
+        with:
+          image-ref: ${{ env.IMAGE_NAME }}:latest
+          format: sarif
+          output: trivy-results.sarif
+          severity: CRITICAL,HIGH
+          exit-code: "0"        # set to "1" to fail the pipeline on findings
+
+      - name: Upload Trivy SARIF to GitHub Security tab
+        uses: github/codeql-action/upload-sarif@v3
+        if: always()
+        with:
+          sarif_file: trivy-results.sarif
+          category: trivy
+
+      - name: Upload Trivy raw report as artifact
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: trivy-report
+          path: trivy-results.sarif
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 7. SONARCLOUD — deep code quality + security gate (optional)
+#    Configure secrets: SONAR_TOKEN, SONAR_HOST_URL
+# ─────────────────────────────────────────────────────────────────────────────
+  sonarcloud:
+    name: 📊 SonarCloud Analysis
+    runs-on: ubuntu-latest
+    needs: test
+    # Only run if SONAR_TOKEN secret exists
+    if: ${{ secrets.SONAR_TOKEN != '' }}
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0          # SonarCloud needs full history for blame
+
+      - name: Download coverage report
+        uses: actions/download-artifact@v4
+        with:
+          name: test-results
+
+      - name: SonarCloud Scan
+        uses: SonarSource/sonarcloud-github-action@master
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}

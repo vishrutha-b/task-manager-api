@@ -1,0 +1,48 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# Dependabot — Automated Dependency Updates
+#
+# Dependabot will automatically open PRs when:
+#   - Python packages in requirements.txt have newer versions
+#   - GitHub Actions in .github/workflows/ have newer versions
+#
+# Each PR will trigger the full CI pipeline automatically.
+# ─────────────────────────────────────────────────────────────────────────────
+
+version: 2
+updates:
+
+  # ── Python dependencies ────────────────────────────────────────────────────
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "09:00"
+      timezone: Asia/Kolkata
+    open-pull-requests-limit: 5
+    labels:
+      - dependencies
+      - python
+    commit-message:
+      prefix: "chore(deps)"
+    # Group minor + patch updates into one PR (reduces noise)
+    groups:
+      python-minor-patch:
+        update-types:
+          - minor
+          - patch
+
+  # ── GitHub Actions versions ────────────────────────────────────────────────
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "09:00"
+      timezone: Asia/Kolkata
+    open-pull-requests-limit: 5
+    labels:
+      - dependencies
+      - github-actions
+    commit-message:
+      prefix: "chore(actions)"

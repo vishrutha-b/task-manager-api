@@ -1,0 +1,47 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# Gitleaks Configuration
+#
+# Gitleaks scans all files and git history for secrets (API keys, passwords,
+# tokens, etc.). This file:
+#   1. Configures which rules to use (inherits all defaults)
+#   2. Adds allowlists for known false positives (e.g. example files,
+#      placeholder values, test fixtures)
+#
+# Docs: https://github.com/gitleaks/gitleaks
+# ─────────────────────────────────────────────────────────────────────────────
+
+title = "Gitleaks Config — Task Manager API"
+
+[extend]
+# Inherit all default rules (AWS, GCP, GitHub tokens, JWTs, etc.)
+useDefault = true
+
+# ── Global Allowlist ──────────────────────────────────────────────────────────
+[allowlist]
+description = "Allow known safe placeholder values in example/template files"
+
+# Files that are safe to contain placeholder secret-looking values
+paths = [
+    ".env.example",
+    ".gitleaks.toml",
+    "README.md",
+    "docs/",
+    "tests/",
+]
+
+# Regex patterns that are intentionally placeholder/fake values
+regexes = [
+    # Placeholder strings used in .env.example and docs
+    "CHANGE_ME",
+    "YOUR_.*_HERE",
+    "example\\.com",
+    "your@email\\.com",
+    "<.*>",             # XML/template placeholders like <password>
+
+    # MongoDB local dev connection (no credentials)
+    "mongodb://localhost:27017",
+    "mongodb://mongo:27017",
+]
+
+# Specific commits to ignore (e.g. initial commit with example data)
+# commits = ["abc123def456"]
