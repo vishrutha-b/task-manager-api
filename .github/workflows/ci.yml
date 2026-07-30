@@ -182,14 +182,6 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements-dev.txt
 
-      - name: Wait for MongoDB to be ready
-        run: |
-          echo "Waiting for MongoDB service container..."
-          until mongosh --eval "db.adminCommand('ping').ok" --quiet; do
-            sleep 2
-          done
-          echo "✅ MongoDB is ready!"
-
       - name: Run tests with coverage
         run: |
           pytest tests/ \
@@ -198,6 +190,7 @@ jobs:
             --cov=app \
             --cov-report=xml:coverage.xml \
             --cov-report=term-missing
+
 
       - name: Upload test results
         uses: actions/upload-artifact@v4
