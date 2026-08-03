@@ -1,9 +1,9 @@
 # ── Production dependencies only ──────────────────────────────────────────────
-fastapi==0.115.6
-uvicorn[standard]==0.34.0
+fastapi==0.141.1
+uvicorn[standard]==0.52.0
 motor==3.7.1
-python-dotenv==1.0.1
-python-jose[cryptography]==3.3.0
+python-dotenv==1.2.2
+python-jose[cryptography]==3.5.0
 passlib[bcrypt]==1.7.4
-pydantic[email]==2.10.6
-pydantic-settings==2.7.1
+pydantic[email]==2.13.4
+pydantic-settings==2.14.2
